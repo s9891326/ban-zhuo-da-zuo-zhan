@@ -1,0 +1,11 @@
+{
+  "name": "ban-zhuo-da-zuo-zhan",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs 8141",
+    "test": "node --test tests/*.test.js",
+    "balance": "node tools/balance.mjs"
+  }
+}

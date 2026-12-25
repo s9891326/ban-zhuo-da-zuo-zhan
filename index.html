@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>辦桌大作戰｜1–4 人合作的流水席廚房</title>
+<meta name="description" content="切菜、下鍋、端到對的那一桌。停電、淹水、野貓、議員拜票，辦桌現場什麼都會發生。1–4 人連線合作，免安裝，手機電腦都能玩。">
+<meta name="theme-color" content="#2A2350">
+<meta property="og:title" content="辦桌大作戰">
+<meta property="og:description" content="切菜、下鍋、端到對的那一桌。1–4 人連線合作。">
+<link rel="icon" href="assets/ui/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&display=swap">
+<link rel="stylesheet" href="css/style.css">
+<script src="vendor/peerjs.min.js" defer></script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body data-screen="title">
+<section id="title" class="screen">
+  <div class="menu">
+    <h1><span>辦桌</span><span>大作戰</span></h1>
+    <p>菜燒焦了、停電了，三號桌還在催。</p>
+    <button id="go" class="big">開桌</button>
+    <form id="joinForm"><input id="code" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="輸入房號" aria-label="房號"><button>加入朋友</button></form>
+    <nav><button id="howBtn">怎麼玩</button><button id="badgeBtn">成就</button><button id="muteBtn">聲音</button><a href="../game-lobby/">回大廳</a></nav>
+  </div>
+</section>
+<section id="setup" class="screen" hidden>
+  <header><button id="leave" class="quiet">離開</button><h2 id="setupTitle">選一場辦桌</h2><span id="total" class="stars"></span></header>
+  <div class="cols">
+    <div id="levels"></div>
+    <aside>
+      <label class="name">你的名字<input id="name" maxlength="8" autocomplete="nickname"></label>
+      <div id="chefs" role="group" aria-label="選角色"></div>
+      <ul id="roster"></ul>
+      <div class="tools"><button id="addBot">加電腦幫手</button><button id="addLocal">同鍵盤加一人</button></div>
+      <div id="room"><button id="openRoom">開房間找朋友</button></div>
+      <button id="start" class="big">上菜</button>
+    </aside>
+  </div>
+</section>
+<section id="play" class="screen" hidden>
+  <canvas id="game" width="1280" height="848"></canvas>
+  <button id="pauseBtn" aria-label="暫停"></button>
+  <div id="pad" class="touch" aria-hidden="true"><i></i></div>
+  <div id="keys" class="touch"><button data-act="dash">衝刺</button><button data-act="work">做事</button><button data-act="grab">拿放</button></div>
+</section>
+<dialog id="box"></dialog>
+<div id="toast" role="status"></div>
+<div id="turn">把手機橫過來玩</div>
+<noscript>這個遊戲需要開啟 JavaScript。</noscript>
+</body>
+</html>
