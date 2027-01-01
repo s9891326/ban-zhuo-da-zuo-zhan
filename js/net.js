@@ -1,7 +1,7 @@
 // 玩家直連的房間（PeerJS，公開伺服器只負責介紹雙方認識）。房主的瀏覽器跑廚房，客人送操作、收快照。
 import { CHEFS } from './data.js';
 
-const PREFIX = 'banzhuo-v1-';
+const PREFIX = 'banzhuo-v2-';
 const LETTERS = 'ACDEFHJKMNPRTUVWXY23456789';
 export const cleanName = (n) => String(n ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 8) || '幫廚';
 export const cleanCode = (s) => String(s ?? '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);

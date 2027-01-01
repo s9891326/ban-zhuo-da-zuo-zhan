@@ -31,6 +31,8 @@ const SFX = {
   serve: () => { seq('triangle', [523, 659, 784, 1047], 0.06, 0.2, 0.35); noise(0.05, 0.2, 5000); }, order: () => seq('sine', [880, 1175], 0.12, 0.25, 0.3),
   lost: () => seq('sawtooth', [330, 262, 196], 0.14, 0.24, 0.18), event: () => seq('square', [440, 554, 440, 554], 0.1, 0.12, 0.14), fixed: () => seq('sine', [523, 784, 1047], 0.08, 0.2, 0.32),
   steal: () => tone('sawtooth', 520, 900, 0.3, 0.15), scare: () => tone('sawtooth', 900, 420, 0.22, 0.15), rescue: () => seq('sine', [660, 990], 0.08, 0.16, 0.3), shake: () => seq('square', [300, 360, 300, 360], 0.12, 0.1, 0.1),
+  ping: () => seq('triangle', [698, 932], 0.07, 0.14, 0.32), flip: () => { noise(0.22, 0.5, 3200); tone('sine', 380, 760, 0.12, 0.25); }, bump: () => tone('sine', 300, 120, 0.18, 0.4), hush: () => seq('sine', [784, 659], 0.1, 0.16, 0.3),
+  boom: () => { for (let i = 0; i < 5; i++) noise(0.09, 0.8, 900 + i * 300, master, ac.currentTime + i * 0.055); tone('triangle', 160, 50, 0.3, 0.5); }, show: () => seq('square', [523, 659, 784, 1047, 784, 1047, 1319], 0.1, 0.2, 0.16),
   over: () => seq('triangle', [523, 523, 523, 698, 880], 0.14, 0.3, 0.35), star: () => seq('triangle', [880, 1319], 0.08, 0.35, 0.4),
 };
 export const play = (n) => { if (ac && !muted && SFX[n]) SFX[n](); };

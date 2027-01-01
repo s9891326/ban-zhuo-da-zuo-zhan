@@ -1,13 +1,16 @@
 // 廚房規則：純計算，不碰畫面。房主跑這個，客人只收 S（可直接轉 JSON）。
 import { COLS, ROWS, INGS, DISHES, LEGEND } from './data.js';
 
-export const SPEED = 4.7, R = 0.3, EAT = 7, CHOP = 1.7, WASH = 1.5, GRACE = 8, FLAME = 6, SHOVE = 1.35;
-const COOKER = new Set(['wok', 'pot', 'steam']);
+export const SPEED = 4.7, R = 0.3, EAT = 7, CHOP = 1.7, WASH = 1.5, GRACE = 8, FLAME = 6, SHOVE = 1.35, SHOW = 12, SHOW_AT = 6, FUSE = 2.4, BLAST = 1.35;
+const COOKER = new Set(['wok', 'pot', 'steam', 'grill']);
 const FLAT = new Set(['counter', 'board']);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const token = (it) => it.id + (it.cut >= 1 ? '*' : '');
 const same = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 const inside = (a, b) => { const left = [...b]; return a.every((x) => { const i = left.indexOf(x); if (i < 0) return false; left.splice(i, 1); return true; }); };
+
+/** 烤架烤到一半、等人翻面 */
+export const needFlip = (type, c) => type === 'grill' && c.on.length > 0 && !c.burnt && !c.turn && c.prog >= 0.5;
 
 /** 地圖文字 → 格子與圓桌 */
 export function parse(level) {
@@ -43,7 +46,7 @@ export function walk(p, dx, dy, dt, map, env) {
   const m = Math.hypot(dx, dy);
   if (m > 1) { dx /= m; dy /= m; }
   if (m > 0.2 && !(p.dash > 0)) { const k = Math.hypot(dx, dy); p.fx = dx / k; p.fy = dy / k; }
-  let v = SPEED;
+  let v = SPEED * (env.run || 1);
   if (p.hold?.k === 'gas') v *= 0.68;
   if (map.flow && env.flood > 0 && map.flow[cellAt(p.x, p.y)] <= env.flood) v *= 0.52;
   let vx = dx * v, vy = dy * v;
@@ -92,19 +95,21 @@ export const partKey = (p) => (p.cook || 'raw') + ':' + [...p.ings].sort().join(
 const plateOk = (on, dishes) => dishes.some((d) => inside(on, partsOf(d).map(partKey)));
 
 export class Sim {
-  constructor(level, players, { rng = Math.random, pace } = {}) {
+  constructor(level, players, { rng = Math.random, pace, gear = {} } = {}) {
+    const lv = (k) => clamp(Math.floor(gear[k]) || 0, 0, 3);
+    this.fast = { chop: 1 + lv('knife') * 0.15, cook: 1 + lv('stove') * 0.08, tip: 1 + lv('mouth') * 0.15 };
     this.level = level; this.rng = rng; this.map = parse(level); this.n = players.length;
     // 人少就點得慢、等得久
     this.pace = pace ?? [0, 1, 0.72, 0.56, 0.47][this.n];
-    this.events = []; this.seen = {}; this.seq = 0; this.nextOrder = 2; this.nextEvent = 24 + rng() * 6; this.bag = [];
+    this.events = []; this.seen = {}; this.seq = 0; this.orders = 0; this.nextOrder = 2; this.nextEvent = 24 + rng() * 6; this.bag = [];
     this.cooks = level.dishes.flatMap((d) => partsOf(d).filter((p) => p.cook));
     this.S = {
       t: 0, left: level.endless ? null : level.secs, money: 0, tips: 0, combo: 0, best: 0, served: 0, lost: 0, over: false,
-      env: { flood: 0, flooding: false, dark: false, gas: true, wind: 0, windT: 0 }, npc: [],
+      env: { flood: 0, flooding: false, dark: false, gas: true, wind: 0, windT: 0, show: 0, run: 1 + lv('shoes') * 0.05, grace: GRACE + lv('lid') * 2 }, npc: [],
       cells: this.map.cells.map((c) => {
         if (!c) return null;
-        if (COOKER.has(c.type)) return { on: [], prog: 0, over: 0, burnt: false, fire: 0 };
-        if (c.type === 'sink') return { clean: level.plates, dirty: 0, w: 0, fire: 0 };
+        if (COOKER.has(c.type)) return { on: [], prog: 0, over: 0, burnt: false, turn: false, fire: 0 };
+        if (c.type === 'sink') return { clean: level.plates + lv('plates'), dirty: 0, w: 0, fire: 0 };
         if (c.type === 'stand') return { item: { k: 'ext' }, fire: 0 };
         return { item: null, w: 0, fire: 0 };
       }),
@@ -149,13 +154,14 @@ export class Sim {
     if (p.stun) { p.act = null; return; }
     const at = facing(p, this.map);
     if (inp.grab) { p.act = null; this.grab(p, i, at); }
-    if (inp.work) p.act = this.canWork(p, at) ? { at, t: 0 } : (this.no(p, i, at), null);
+    const kids = inp.work ? S.npc.filter((n) => n.k === 'kids' && n.mood === 'in' && Math.hypot(n.x - p.x, n.y - p.y) < 1.4) : [];
+    if (kids.length) { for (const n of kids) { n.mood = 'out'; n.exit = this.door().i; this.say('hush', { p: i }); } } else if (inp.work) p.act = this.canWork(p, at) ? { at, t: 0 } : (this.no(p, i, at), null);
     if (p.act) {
       if (p.mv || p.act.at !== at || !this.canWork(p, at)) p.act = null;
       else this.work(p, i, at, dt);
     }
   }
-  no(p, i, at) { if (at >= 0) this.say('no', { p: i, why: p.hold && this.type(at) !== 'counter' ? '先放下手上的東西' : '' }); }
+  no(p, i, at) { if (at >= 0) this.say('no', { p: i, why: p.hold && this.type(at) !== 'counter' ? '先放下手上的東西' : this.type(at) === 'grill' && this.S.cells[at].on.length ? '還不用翻面' : '' }); }
 
   // ---------- 拿放 ----------
   grab(p, i, at) {
@@ -197,9 +203,9 @@ export class Sim {
         c.on = next; c.prog = c.prog * (next.length - 1) / next.length; c.over = 0; return put();
       }
       if (h.k === 'plate') {
-        const r = this.ready(type, c); if (!r) return bad(c.on.length ? '還沒好' : '鍋子是空的');
+        const r = this.ready(type, c); if (!r) return bad(needFlip(type, c) ? '先按「做事」翻面' : c.on.length ? '還沒好' : '鍋子是空的');
         const on = [...h.on, partKey(r)]; if (!plateOk(on, this.level.dishes)) return bad('盤子上不能加這個');
-        h.on = on; Object.assign(c, { on: [], prog: 0, over: 0 }); this.say('take', { p: i }); return;
+        h.on = on; Object.assign(c, { on: [], prog: 0, over: 0, turn: false }); this.say('take', { p: i }); return;
       }
       return bad('這個不能下鍋');
     }
@@ -227,10 +233,12 @@ export class Sim {
     if (dish !== t.order.dish) return this.say('no', { p: i, why: dish ? `這桌要的是${DISHES[t.order.dish].name}` : '這盤還沒湊齊' });
     const first = Math.min(...S.tables.filter((q) => q.order).map((q) => q.order.id)) === t.order.id;
     S.combo = first ? S.combo + 1 : 0; S.best = Math.max(S.best, S.combo);
-    const mult = clamp(S.combo, 1, 4), tip = Math.ceil((t.order.left / t.order.max) * 12) * mult, pay = DISHES[dish].price + tip;
+    const mult = clamp(S.combo, 1, 4) * (S.env.show > 0 ? 2 : 1), vip = !!t.order.vip;
+    const tip = Math.ceil((t.order.left / t.order.max) * 12 * this.fast.tip) * mult, pay = Math.round(DISHES[dish].price * (vip ? 1.6 : 1)) + tip;
     S.money += pay; S.tips += tip; S.served++; this.stats[i].served++;
     t.order = null; t.dish = dish; t.eat = EAT; p.hold = null;
-    this.say('serve', { p: i, at, pay, combo: S.combo, dish });
+    this.say('serve', { p: i, at, pay, combo: S.combo, dish, vip });
+    if (first && S.combo % SHOW_AT === 0) { S.env.show = SHOW; this.say('event', { what: 'show' }); }
   }
 
   // ---------- 做事 ----------
@@ -241,6 +249,7 @@ export class Sim {
     if (c.fire) return false;
     if (type === 'board') return c.item?.k === 'ing' && INGS[c.item.id].cut && c.item.cut < 1;
     if (type === 'sink') return c.dirty > 0;
+    if (type === 'grill' && !c.burnt && this.recipe(type, c)) return needFlip(type, c);
     if (COOKER.has(type)) return c.burnt || (c.on.length > 0 && !this.ready(type, c));
     if (type === 'generator') return e.dark;
     if (type === 'drain') return e.flooding;
@@ -258,25 +267,26 @@ export class Sim {
       return;
     }
     const run = (secs) => { a.t += dt / secs; return a.t >= 1; };
-    if (type === 'board') { c.item.cut = Math.min(1, c.item.cut + dt / CHOP); a.t = c.item.cut; if (c.item.cut >= 1) { p.act = null; this.stats[i].chopped++; this.say('cut', { p: i }); } }
+    if (type === 'board') { c.item.cut = Math.min(1, c.item.cut + (dt / CHOP) * this.fast.chop); a.t = c.item.cut; if (c.item.cut >= 1) { p.act = null; this.stats[i].chopped++; this.say('cut', { p: i }); } }
     else if (type === 'sink') { c.w += dt / WASH; a.t = c.w; if (c.w >= 1) { c.w = 0; c.dirty--; c.clean++; this.stats[i].washed++; this.say('clean', { p: i }); if (!c.dirty) p.act = null; } }
-    else if (COOKER.has(type)) { if (run(c.burnt ? 1.6 : 1.1)) { Object.assign(c, { on: [], prog: 0, over: 0, burnt: false }); p.act = null; this.say('trash'); } }
+    else if (needFlip(type, c)) { if (run(0.6)) { c.turn = true; c.over = 0; p.act = null; this.say('flip', { p: i }); } }
+    else if (COOKER.has(type)) { if (run(c.burnt ? 1.6 : 1.1)) { Object.assign(c, { on: [], prog: 0, over: 0, burnt: false, turn: false }); p.act = null; this.say('trash'); } }
     else if (type === 'generator') { if (run(2.4)) { S.env.dark = false; p.act = null; this.stats[i].fixed++; this.say('fixed', { p: i, what: 'blackout' }); } }
     else if (type === 'drain') { if (run(2.8)) { S.env.flooding = false; p.act = null; this.stats[i].fixed++; this.say('fixed', { p: i, what: 'flood' }); } }
   }
 
   cook(dt) {
-    const S = this.S;
+    const S = this.S, grace = S.env.grace;
     S.cells.forEach((c, i) => {
       if (!c) return;
       const type = this.type(i);
       if (COOKER.has(type) && c.on.length && !c.burnt && !c.fire && S.env.gas) {
         const r = this.recipe(type, c);
-        if (c.prog < 1) {
-          const time = r?.time ?? 8; c.prog = Math.min(1, c.prog + dt / time); if (c.prog >= 1 && r) this.say('done', { at: i });
+        if (c.prog < 1 && !needFlip(type, c)) {
+          const time = (r?.time ?? 8) / this.fast.cook; c.prog = Math.min(type === 'grill' && !c.turn ? 0.5 : 1, c.prog + dt / time); if (needFlip(type, c)) this.say('ping', { at: i }); if (c.prog >= 1 && r) this.say('done', { at: i });
         } else if (r) {
           const b = c.over; c.over += dt;
-          if (c.over >= GRACE) { c.burnt = true; c.over = 0; this.say('burnt', { at: i }); } else if (c.over > GRACE - 3.5 && Math.floor(c.over * 2) !== Math.floor(b * 2)) this.say('beep', { at: i });
+          if (c.over >= grace) { c.burnt = true; c.over = 0; this.say('burnt', { at: i }); } else if (c.over > grace - 3.5 && Math.floor(c.over * 2) !== Math.floor(b * 2)) this.say('beep', { at: i });
         }
       } else if (c.burnt && !c.fire && S.env.gas) { c.over += dt; if (c.over >= FLAME) { c.fire = 1; c.spread = 0; c.over = 0; this.burned = true; this.say('fire', { at: i }); } }
       if (c.fire > 0) {
@@ -292,21 +302,28 @@ export class Sim {
     S.tables.forEach((t, k) => {
       t.mad = Math.max(0, t.mad - dt);
       if (t.eat > 0) { t.eat -= dt; if (t.eat <= 0) { t.eat = 0; t.dish = null; t.dirty++; this.say('ate', { table: k }); } }
-      if (t.order) { t.order.left -= dt; if (t.order.left <= 0) { t.order = null; t.mad = 3; S.lost++; S.combo = 0; S.money = Math.max(0, S.money - 15); this.say('lost', { table: k }); } }
+      if (t.order && !(S.env.show > 0)) { t.order.left -= dt; if (t.order.left <= 0) { const cost = t.order.vip ? 30 : 15; t.order = null; t.mad = 3; S.lost++; S.combo = 0; S.money = Math.max(0, S.money - cost); this.say('lost', { table: k, cost }); } }
     });
     this.nextOrder -= dt;
     if (this.nextOrder > 0) return;
-    const free = S.tables.filter((t) => !t.order && !t.eat && !t.mad), open = S.tables.filter((t) => t.order);
+    const free = this.free(), open = S.tables.filter((t) => t.order);
     if (!free.length) { this.nextOrder = 0.5; return; }
+    const { work, rush } = this.order(free[Math.floor(this.rng() * free.length)]);
+    this.nextOrder = (7 + work * 0.62) * this.pace * rush * (open.length ? 1 : 0.6);
+  }
+  free() { return this.S.tables.filter((t) => !t.order && !t.eat && !t.mad); }
+  order(t, calm = 1) {
+    const S = this.S;
     if (!this.bag.length) this.bag = [...this.level.dishes].sort(() => this.rng() - 0.5);
-    const dish = this.bag.pop(), t = free[Math.floor(this.rng() * free.length)];
+    const dish = this.bag.pop();
     // 無限模式越久越快
     const rush = this.level.endless ? Math.max(0.5, 1 - S.t / 900) : 1;
     const work = partsOf(dish).reduce((s, p) => s + (p.time || 0) + p.ings.length * 5 + p.ings.filter((g) => g.endsWith('*')).length * 3, 0);
-    const max = (38 + work * 1.35) * (0.62 + this.pace * 0.5) * rush;
-    t.order = { id: ++this.seq, dish, left: max, max };
-    this.nextOrder = (7 + work * 0.62) * this.pace * rush * (open.length ? 1 : 0.6);
-    this.say('order', { table: S.tables.indexOf(t), dish });
+    const max = (38 + work * 1.35) * (0.62 + this.pace * 0.5) * rush * calm;
+    const vip = !!this.level.vip && ++this.orders % 5 === 0, left = vip ? max * 0.85 : max;
+    t.order = { id: ++this.seq, dish, left, max: left, vip };
+    this.say('order', { table: S.tables.indexOf(t), dish, vip });
+    return { work, rush };
   }
 
   // ---------- 突發狀況 ----------
@@ -314,11 +331,12 @@ export class Sim {
     const S = this.S, e = S.env;
     e.flood = clamp(e.flood + (e.flooding ? dt * 0.75 : -dt * 2.2), 0, 8);
     if (e.windT > 0) { e.windT -= dt; if (e.windT <= 0) { e.wind = 0; e.windT = 0; } }
+    e.show = Math.max(0, e.show - dt);
     if (!this.level.events.length) return;
     this.nextEvent -= dt; if (this.nextEvent > 0) return;
     this.nextEvent = (24 + this.rng() * 10) * (this.n === 1 ? 1.25 : 1);
     if (S.left !== null && S.left < 14) return;
-    const busy = { blackout: e.dark, flood: e.flooding, gasout: !e.gas, wind: e.wind, cat: S.npc.some((n) => n.k === 'cat'), mla: S.npc.some((n) => n.k === 'mla') };
+    const busy = { blackout: e.dark, flood: e.flooding, gasout: !e.gas, wind: e.wind, cat: S.npc.some((n) => n.k === 'cat'), mla: S.npc.some((n) => n.k === 'mla'), kids: S.npc.some((n) => n.k === 'kids'), cracker: S.npc.some((n) => n.k === 'boom'), bus: this.free().length < 2 };
     const can = this.level.events.filter((k) => !busy[k] && k !== this.lastEvent);
     const k = can[Math.floor(this.rng() * can.length)] || this.level.events.find((q) => !busy[q]);
     if (k) this.trigger(k);
@@ -329,9 +347,13 @@ export class Sim {
     else if (k === 'flood') e.flooding = true;
     else if (k === 'gasout') e.gas = false;
     else if (k === 'wind') { e.wind = this.rng() < 0.5 ? -1 : 1; e.windT = 9; }
+    else if (k === 'bus') this.free().forEach((t) => this.order(t, 1.35));
+    else if (k === 'kids') for (let i = 0; i < 3; i++) { const d = this.door(); S.npc.push({ k, id: ++this.seq, x: d.x, y: d.y, fx: 1, t: 0, mood: 'in', look: i % 2 }); }
+    else if (k === 'cracker') for (let i = 0; i < 5; i++) { const c = this.spot(); S.npc.push({ k: 'boom', id: ++this.seq, x: (c % COLS) + 0.5, y: ((c / COLS) | 0) + 0.5, fx: 1, t: -i * 0.6 }); }
     else { const door = this.door(); S.npc.push({ k, id: ++this.seq, x: door.x, y: door.y, fx: 1, t: 0, hold: null, mood: 'in', hands: 0 }); }
     this.say('event', { what: k });
   }
+  spot() { const f = this.map.solid.flatMap((s, i) => (s ? [] : [i])); return f[Math.floor(this.rng() * f.length)]; }
   door() {
     const edge = this.map.solid.map((s, i) => (s ? -1 : i)).filter((i) => i >= 0 && (i % COLS === 0 || i % COLS === COLS - 1 || i < COLS || i >= COLS * (ROWS - 1)));
     const i = edge[Math.floor(this.rng() * edge.length)]; return { x: (i % COLS) + 0.5, y: ((i / COLS) | 0) + 0.5, i };
@@ -365,13 +387,24 @@ export class Sim {
           if (n.t > 40) n.gone = true;
         }
         if (n.gone && n.hold?.k === 'plate') { const s = S.cells.findIndex((c, i) => this.type(i) === 'sink'); S.cells[s].dirty++; } // 盤子不能永遠不見
+      } else if (n.k === 'kids') {
+        if (n.mood === 'out') { if (this.go(n, new Set([n.exit]), 5, dt) || n.t > 40) n.gone = true; continue; }
+        if (n.t > 15) { n.mood = 'out'; n.exit = this.door().i; continue; }
+        if (n.goal === undefined || this.go(n, new Set([n.goal]), 3.5, dt)) n.goal = this.spot();
+        if (near.d < 0.62 && !near.p.safe && !near.p.stun) { Object.assign(near.p, { stun: 0.6, safe: 2.5, dash: 0, why: 'kids' }); this.say('bump', { p: near.i }); }
+      } else if (n.k === 'boom') {
+        if (n.t > FUSE + 0.45) n.gone = true;
+        if (n.t < FUSE || n.done) continue;
+        n.done = true; this.say('boom', { x: n.x, y: n.y });
+        S.players.forEach((p, i) => { if (!p.safe && Math.hypot(p.x - n.x, p.y - n.y) < BLAST) { Object.assign(p, { stun: 1, safe: 2.5, dash: 0, why: 'boom' }); this.say('blasted', { p: i }); } });
+        for (const q of S.npc) if (q.mood === 'in' && Math.hypot(q.x - n.x, q.y - n.y) < 2.4) { q.mood = 'out'; q.exit = this.door().i; }
       } else if (n.k === 'mla') {
         if (n.mood === 'in' && (n.t > 20 || n.hands >= 4)) { n.mood = 'out'; n.exit = this.door().i; }
         if (n.mood === 'out') { if (this.go(n, new Set([n.exit]), 2.6, dt) || n.t > 40) n.gone = true; continue; }
         if (n.w > 0) { n.w -= dt; continue; }
         const prey = S.players.map((p, i) => ({ p, i, d: Math.hypot(p.x - n.x, p.y - n.y) })).filter((q) => !q.p.safe).sort((a, b) => a.d - b.d)[0];
         if (!prey) continue;
-        if (prey.d < 0.8) { prey.p.stun = 1.5; prey.p.safe = 7; prey.p.dash = 0; n.w = 1.5; n.hands++; n.fx = Math.sign(prey.p.x - n.x) || 1; this.stats[prey.i].shaken++; this.say('shake', { p: prey.i }); } else this.go(n, new Set([cellAt(prey.p.x, prey.p.y)]), 2.15, dt);
+        if (prey.d < 0.8) { prey.p.stun = 1.5; prey.p.why = 'mla'; prey.p.safe = 7; prey.p.dash = 0; n.w = 1.5; n.hands++; n.fx = Math.sign(prey.p.x - n.x) || 1; this.stats[prey.i].shaken++; this.say('shake', { p: prey.i }); } else this.go(n, new Set([cellAt(prey.p.x, prey.p.y)]), 2.15, dt);
       }
     }
     S.npc = S.npc.filter((n) => !n.gone);

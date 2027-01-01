@@ -1,4 +1,4 @@
-import { LEVELS, ENDLESS, DISHES, CHEFS, BADGES, EVENTS } from './data.js';
+import { LEVELS, ENDLESS, HALF, DISHES, COOKERS, CHEFS, BADGES, EVENTS, GEAR, GEAR_COST } from './data.js';
 import { GOALS } from './goals.js';
 import { Sim, walk, facing, pack, parse } from './sim.js';
 import { Bot } from './bot.js';
@@ -13,7 +13,7 @@ const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.h
 let toastTimer; const toast = (t) => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 2600); };
 
 // ---------- 存檔 ----------
-const save = (() => { let s = {}; try { s = JSON.parse(localStorage.getItem('bz-save')) || {}; } catch { /* 壞掉就重來 */ } return { name: '', chef: 'boss', stars: [], money: [], badges: {}, n: {}, end: 0, ...s }; })();
+const save = (() => { let s = {}; try { s = JSON.parse(localStorage.getItem('bz-save')) || {}; } catch { /* 壞掉就重來 */ } return { name: '', chef: 'boss', stars: [], money: [], badges: {}, n: {}, end: 0, gear: {}, wallet: (s.money || []).reduce((a, b) => a + (b || 0), 0), ...s }; })();
 const keep = () => { try { localStorage.setItem('bz-save', JSON.stringify(save)); } catch { /* 無痕模式：只留這次 */ } };
 const starsOf = (i) => save.stars[i] || 0, sum = () => LEVELS.reduce((s, _, i) => s + starsOf(i), 0);
 const open = (i) => i === 0 || starsOf(i - 1) > 0 || i === LEVELS.length && starsOf(2) > 0;
@@ -67,12 +67,14 @@ function share() { draw(); G.host?.send({ k: 'room', roster: G.roster.map(({ slo
 function draw() {
   const host = G.role === 'host', focus = document.activeElement?.dataset?.key;
   $('setupTitle').textContent = host ? '選一場辦桌' : '等房主選關、上菜'; $('total').replaceChildren(pic('ui/star'), `${sum()} / ${LEVELS.length * 3}`);
-  $('levels').replaceChildren(...[...LEVELS, ENDLESS].map((l, i) => {
+  const cards = [...LEVELS, ENDLESS].map((l, i) => {
     const ok = host ? open(i) : i === G.level, stars = el('span');
     if (i < LEVELS.length) for (let s = 0; s < 3; s++) stars.append(pic(starsOf(i) > s ? 'ui/star' : 'ui/star-off')); else stars.append(save.end ? `最多 ${save.end} 道` : ok ? '看你能撐多久' : '第 3 關過了就開');
     const b = el('button', { className: 'level', disabled: !ok || !host, onclick: () => { G.level = i; share(); } }, el('span', { className: 'pic' }, ...l.dishes.slice(0, 4).map((d) => pic(`dish/${d}`))), el('b', { textContent: (i < LEVELS.length ? `${i + 1}. ` : '') + l.name }), el('small', {}, stars, ok || !host ? '' : pic('ui/lock', '還沒開放')));
     b.dataset.key = 'lv' + i; b.firstChild.style.backgroundImage = `url(assets/bg/${l.theme}.svg)`; b.setAttribute('aria-pressed', String(i === G.level)); if (!ok || !host) b.style.opacity = i === G.level ? 1 : 0.5; return b;
-  }));
+  });
+  $('levels').replaceChildren(el('h3', { textContent: '上半場' }), ...cards.slice(0, HALF), el('h3', { textContent: '下半場：烤架、主桌貴客' }), ...cards.slice(HALF, LEVELS.length), el('h3', { textContent: '沒有盡頭' }), cards.at(-1));
+  $('shopBtn').replaceChildren(pic('ui/shop'), el('span', { textContent: '家私店' }), pic('ui/coin'), String(save.wallet));
   $('chefs').replaceChildren(...Object.entries(CHEFS).map(([id, c]) => { const b = el('button', { title: c.name, onclick: () => { save.chef = id; keep(); if (host) { G.roster[0].chef = id; share(); } else { G.guest.send({ k: 'chef', chef: id }); draw(); } } }, pic(`chef/${id}-front`, c.name)); b.dataset.key = 'chef' + id; b.setAttribute('aria-pressed', String(save.chef === id)); return b; }));
   $('roster').replaceChildren(...G.roster.map((p) => { const li = el('li', {}, pic(`chef/${p.chef}-front`), el('span', { textContent: p.name }), el('small', { textContent: { me: '你', bot: '電腦', local: '方向鍵', man: p.slot === G.mySlot ? '你' : '' }[p.kind] || '' })); if (host && (p.kind === 'bot' || p.kind === 'local')) li.append(el('button', { textContent: '移除', onclick: () => { G.roster = G.roster.filter((q) => q !== p); share(); } })); return li; }));
   const full = freeSlot() < 0; $('addBot').disabled = full; $('addLocal').disabled = full || G.roster.some((p) => p.kind === 'local');
@@ -81,6 +83,15 @@ function draw() {
   if (host) $('room').replaceChildren(G.host?.code ? el('div', { className: 'code' }, el('b', { textContent: G.host.code }), el('button', { textContent: '複製邀請連結', onclick: invite })) : el('button', { id: 'openRoom', textContent: G.opening ? '開房中…' : '開房間找朋友', disabled: !!G.opening, onclick: openRoom }));
   if (focus) document.querySelector(`[data-key="${focus}"]`)?.focus();
 }
+function shop() {
+  const list = el('div', { className: 'gear' }, ...Object.entries(GEAR).map(([id, g]) => {
+    const lv = save.gear[id] || 0, cost = GEAR_COST[lv];
+    return el('div', {}, pic('ui/gear-' + id), el('span', { textContent: g.name }, el('small', { textContent: g.text }), el('small', { textContent: '●'.repeat(lv) + '○'.repeat(3 - lv) })),
+      el('button', { textContent: cost ? `${cost} 元` : '最好的了', disabled: !cost || save.wallet < cost, onclick: () => { save.wallet -= cost; save.gear[id] = lv + 1; keep(); audio.unlock(); audio.play('fixed'); if (Object.keys(GEAR).every((k) => save.gear[k])) badge('gear'); shop(); draw(); } }));
+  }));
+  ask(`家私店　${save.wallet} 元`, el('div', {}, el('p', { textContent: '每場賺的錢都會存起來。買了就一直有效，連線時用房主的家私。' }), list), [['好了', () => {}]]);
+}
+$('shopBtn').onclick = shop;
 async function invite() { const url = `${location.origin}${location.pathname}?room=${G.host.code}`; try { await navigator.clipboard.writeText(url); toast('已複製，貼給朋友就能加入'); } catch { ask('邀請連結', el('p', { textContent: url }), [['關閉', () => {}]]); } }
 async function openRoom() {
   G.opening = true; draw();
@@ -114,7 +125,7 @@ $('joinForm').onsubmit = (e) => { e.preventDefault(); join($('code').value); };
 
 // ---------- 開打 ----------
 function start() {
-  audio.unlock(); const roster = [...G.roster].sort((a, b) => a.slot - b.slot), sim = new Sim(levelAt(G.level), roster.map((p) => ({ ...p, bot: p.kind === 'bot' })));
+  audio.unlock(); const roster = [...G.roster].sort((a, b) => a.slot - b.slot), sim = new Sim(levelAt(G.level), roster.map((p) => ({ ...p, bot: p.kind === 'bot' })), { gear: save.gear });
   G.order = roster; G.crew = []; roster.forEach((p, i) => { if (p.kind === 'bot') new Bot(sim, i, G.crew, { delay: 0.35 }); });
   G.host?.send({ k: 'start', level: G.level }); begin(G.level, sim);
 }
@@ -123,7 +134,7 @@ function begin(level, sim) {
   G.me = sim ? G.order.map((p, i) => (p.kind === 'me' || p.kind === 'local' ? i : -1)).filter((i) => i >= 0) : [];
   // 前兩關第一次玩：借電腦幫手的腦袋當教練
   G.coach = sim && G.me.length === 1 && level < 2 && !starsOf(level) ? new Bot(sim, G.me[0], []) : null;
-  view.level(levelAt(level)); hit[0] = {}; hit[1] = {}; down.clear(); $('box').close(); show('play'); audio.startMusic(); G.last = performance.now();
+  view.level(levelAt(level)); if (levelAt(level).note) view.note(levelAt(level).note); G.shows = 0; hit[0] = {}; hit[1] = {}; down.clear(); $('box').close(); show('play'); audio.startMusic(); G.last = performance.now();
 }
 function loop(now) { requestAnimationFrame(loop); frame(now); }
 function frame(now) {
@@ -168,14 +179,17 @@ function react(e) {
   const S = G.S; if (!S) return; const mineE = G.me.includes(e.p), p = S.players[e.p], px = p ? p.x * 80 : 0, py = p ? TOP + p.y * 80 - 90 : 0;
   if (!['take', 'put', 'no', 'dash', 'trash', 'cut', 'clean'].includes(e.k) || mineE) audio.play(e.k === 'ate' ? '' : e.k);
   if (e.k === 'no' && mineE && e.why) view.pop(px, py, e.why, '#fff', 23);
-  if (e.k === 'serve') { const [x, y] = view.center(e.at); view.pop(x, y - 40, `+${e.pay}`, '#FFD23F', 40); view.spark(x, y, 10); if (e.combo > 1) view.pop(x, y - 88, `照順序 ×${Math.min(4, e.combo)}`, '#fff', 24); if (e.combo >= 6) badge('combo6'); if (e.combo >= 15) badge('combo15'); badge('first'); const n = count('served'); if (n >= 100) badge('serve100'); if (n >= 500) badge('serve500'); }
-  if (e.k === 'lost') view.pop(G.map.tables[e.table].x * 80 + 80, TOP + G.map.tables[e.table].y * 80, '-15', '#FF7B7B', 34);
-  if (e.k === 'event' && EVENTS[e.what]) view.shout(e.what);
+  if (e.k === 'serve') { const [x, y] = view.center(e.at); view.pop(x, y - 40, `+${e.pay}`, '#FFD23F', e.vip ? 52 : 40); if (e.vip && count('vip') >= 15) badge('vip'); view.spark(x, y, 10); if (e.combo > 1) view.pop(x, y - 88, `照順序 ×${Math.min(4, e.combo)}`, '#fff', 24); if (e.combo >= 6) badge('combo6'); if (e.combo >= 15) badge('combo15'); badge('first'); const n = count('served'); if (n >= 100) badge('serve100'); if (n >= 500) badge('serve500'); }
+  if (e.k === 'lost') view.pop(G.map.tables[e.table].x * 80 + 80, TOP + G.map.tables[e.table].y * 80, `-${e.cost}`, '#FF7B7B', 34);
+  if (e.k === 'event' && EVENTS[e.what]) { view.shout(e.what); if (e.what === 'show') { badge('show'); if (++G.shows >= 3) badge('show2'); audio.play('show'); } }
   if (e.k === 'fire') badge('burn');
   if (e.k === 'fixed') { view.pop(px, py, { fire: '滅火了！', blackout: '電來了！', flood: '水通了！', gasout: '瓦斯換好了！' }[e.what], '#8FE36B', 28); if (mineE) { if (e.what === 'fire' && count('fires') >= 5) badge('fire'); if (e.what === 'gasout' && count('gas') >= 5) badge('gas'); if ((e.what === 'blackout' || e.what === 'flood') && count('fixed') >= 10) badge('fix'); } }
   if (!mineE) return;
   if (e.k === 'clean' && count('washed') >= 60) badge('wash');
   if (e.k === 'rescue') { badge('cat'); view.pop(px, py, '搶回來了！', '#8FE36B', 26); }
+  if (e.k === 'flip' && count('flip') >= 30) badge('flip');
+  if (e.k === 'hush') { view.pop(px, py, '乖乖坐好！', '#8FE36B', 26); if (count('hush') >= 12) badge('hush'); }
+  if (e.k === 'blasted' && count('boom') >= 5) badge('boom');
   if (e.k === 'shake' && count('shaken') >= 10) badge('mla');
 }
 
@@ -188,7 +202,7 @@ function freeze(on, remote) {
 }
 function back() { G.playing = false; audio.stopMusic(); G.host?.send({ k: 'back' }); show('setup'); share(); }
 function recipes(dishes) {
-  const t = el('table'); for (const d of dishes) { const r = el('tr', {}, el('td', {}, Object.assign(pic(`dish/${d}`), { width: 46 })), el('td', { textContent: DISHES[d].name })), c = el('td'); DISHES[d].parts.forEach((p, i) => { if (i) c.append('　加　'); for (const g of p.ings) c.append(Object.assign(pic(`ing/${g.replace('*', '')}${g.endsWith('*') ? '-cut' : ''}`), { width: 34 })); c.append(p.cook ? ` ${{ wok: '炒鍋', pot: '湯鍋', steam: '蒸籠' }[p.cook]}` : ' 直接上盤'); }); r.append(c); t.append(r); } return t;
+  const t = el('table'); for (const d of dishes) { const r = el('tr', {}, el('td', {}, Object.assign(pic(`dish/${d}`), { width: 46 })), el('td', { textContent: DISHES[d].name })), c = el('td'); DISHES[d].parts.forEach((p, i) => { if (i) c.append('　加　'); for (const g of p.ings) c.append(Object.assign(pic(`ing/${g.replace('*', '')}${g.endsWith('*') ? '-cut' : ''}`), { width: 34 })); c.append(p.cook ? ` ${COOKERS[p.cook]}` : ' 直接上盤'); }); r.append(c); t.append(r); } return t;
 }
 function result() {
   if (!G.playing) return; const S = G.S, goals = GOALS[G.level]?.[S.players.length - 1], n = goals ? goals.filter((v) => S.money >= v).length : 0, host = G.role === 'host'; audio.stopMusic(); audio.play('over');
@@ -196,12 +210,12 @@ function result() {
   if (goals) {
     const first = !starsOf(G.level); if (n > starsOf(G.level)) save.stars[G.level] = n; save.money[G.level] = Math.max(save.money[G.level] || 0, S.money);
     body.push(el('div', { className: 'won' }, ...[0, 1, 2].map((i) => Object.assign(pic(n > i ? 'ui/star' : 'ui/star-off'), { className: n > i ? 'on' : '' }))));
-    if (n && !S.lost) badge('nolost'); if (n && (G.role === 'guest' || G.roster.some((p) => p.kind === 'net'))) badge('team'); if (sum() >= 18) badge('half'); if (sum() >= 36) badge('all');
+    if (n && !S.lost) badge('nolost'); if (n && (G.role === 'guest' || G.roster.some((p) => p.kind === 'net'))) badge('team'); if (sum() >= 18) badge('half'); if (sum() >= 36) badge('all'); if (sum() >= LEVELS.length * 3) badge('tour');
     body.push(el('p', { className: 'money', textContent: `${S.money} 元` }), el('p', { className: 'center', textContent: n === 0 ? `還差 ${goals[0] - S.money} 元就過關` : n < 3 ? `再 ${goals[n] - S.money} 元就 ${n + 1} 星` : first ? '第一次就滿星，賓主盡歡！' : '賓主盡歡！' }));
   } else { save.end = Math.max(save.end, S.served); if (S.served >= 20) badge('end20'); if (S.served >= 50) badge('end50'); body.push(el('p', { className: 'money', textContent: `端出 ${S.served} 道` }), el('p', { className: 'center', textContent: `賺了 ${S.money} 元，你的最高紀錄是 ${save.end} 道` })); }
-  keep(); body.push(el('p', { className: 'center', textContent: `出菜 ${S.served} 道　小費 ${S.tips} 元　最長連段 ${S.best}　氣走 ${S.lost} 桌` }));
+  save.wallet += S.money; keep(); body.push(el('p', { className: 'center', textContent: `出菜 ${S.served} 道　小費 ${S.tips} 元　最長連段 ${S.best}　氣走 ${S.lost} 桌` }), el('p', { className: 'center', textContent: `錢包現在有 ${save.wallet} 元，可以去家私店添購` }));
   const next = G.level + 1 < LEVELS.length && n > 0;
-  ask(goals ? (n ? '收桌，辛苦了' : '這桌辦砸了') : '收攤', el('div', {}, ...body), host ? [...(next ? [['下一關', () => { G.level++; G.playing = false; share(); start(); }]] : []), [n || !goals ? '再玩一次' : '重來', start], ['選關', back]] : [['等房主繼續', () => {}, true], ['離開房間', () => { hangUp(); show('title'); }]], true);
+  ask(goals ? (n ? '收桌，辛苦了' : '這桌辦砸了') : '收攤', el('div', {}, ...body), host ? [...(next ? [['下一關', () => { G.level++; G.playing = false; share(); start(); }]] : []), [n || !goals ? '再玩一次' : '重來', start], ['選關', back], ['家私店', () => { back(); shop(); }]] : [['等房主繼續', () => {}, true], ['離開房間', () => { hangUp(); show('title'); }]], true);
 }
 /** 對話框。btns: [文字, 動作, 停用] */
 function ask(title, body, btns, lock) {
@@ -211,7 +225,7 @@ function ask(title, body, btns, lock) {
 $('pauseBtn').append(pic('ui/pause')); $('pauseBtn').onclick = () => pause(true);
 addEventListener('pagehide', () => { G.host?.close(); G.guest?.close(); }); // 關分頁時馬上通知對方
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.playing && G.role === 'host' && !G.paused) pause(true); });
-$('howBtn').onclick = () => ask('怎麼玩', el('div', {}, el('ol', {}, ...['看桌上的泡泡：幾號桌要什麼菜、怎麼做，上面的單子都有畫。', '拿料，要切的先放砧板切，再下對的鍋。', '熟了拿盤子去盛，端到同一個號碼的桌子。放太久會焦，再放會起火。', '照點菜的順序出菜，小費最多變 4 倍。', '吃完記得收髒盤子來洗，不然沒盤子裝菜。'].map((t) => el('li', { textContent: t }))),
+$('howBtn').onclick = () => ask('怎麼玩', el('div', {}, el('ol', {}, ...['看桌上的泡泡：幾號桌要什麼菜、怎麼做，上面的單子都有畫。', '拿料，要切的先放砧板切，再下對的鍋。', '熟了拿盤子去盛，端到同一個號碼的桌子。放太久會焦，再放會起火。', '照點菜的順序出菜，小費最多變 4 倍。連續 6 道會叫來電子花車：客人忘記催，小費再加倍。', '烤架烤到一半要按「做事」翻面，不翻會焦。', '戴皇冠的金色泡泡是主桌貴客，付得多但沒耐心。', '吃完記得收髒盤子來洗，不然沒盤子裝菜。'].map((t) => el('li', { textContent: t }))),
   el('table', {}, ...[['', '單人', '同鍵盤第二人'], ['移動', 'WASD 或方向鍵', '方向鍵'], ['拿起、放下', '空白鍵或 J', '，'], ['切菜、洗碗、修理', 'E 或 K', '。'], ['衝刺', '左 Shift 或 L', '／']].map((r) => el('tr', {}, ...r.map((c) => el('td', { textContent: c }))))), el('p', { textContent: '手機把畫面橫過來，左邊搖桿、右邊三個按鈕。' })), [['知道了', () => {}]]);
 $('badgeBtn').onclick = () => ask(`成就 ${Object.keys(save.badges).length} / ${BADGES.length}`, el('div', { className: 'badges' }, ...BADGES.map((b) => el('div', { className: save.badges[b.id] ? '' : 'off' }, pic(b.icon), el('span', { textContent: b.name }, el('small', { textContent: b.text }))))), [['關閉', () => {}]]);
 const muteText = () => { $('muteBtn').textContent = audio.isMuted() ? '聲音：關' : '聲音：開'; }; $('muteBtn').onclick = () => { audio.unlock(); audio.toggleMute(); muteText(); }; muteText();

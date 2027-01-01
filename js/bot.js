@@ -1,6 +1,6 @@
 // 電腦幫手：每個幫手顧一到兩張單，看現場狀況決定下一步。也用來測關卡和算星星門檻。
 import { COLS, INGS } from './data.js';
-import { around, cellAt, facing, partsOf, partKey, dishOf, route, token } from './sim.js';
+import { around, cellAt, facing, partsOf, partKey, dishOf, route, token, needFlip, FUSE, BLAST } from './sim.js';
 
 const FLAT = ['counter', 'board'];
 export class Bot {
@@ -39,6 +39,9 @@ export class Bot {
     if (p.act) return {}; // 做事中，站著別動
     this.wait -= dt;
     if (this.wait > 0) return {};
+    if (sim.S.npc.some((n) => n.k === 'kids' && n.mood === 'in' && Math.hypot(n.x - p.x, n.y - p.y) < 1.2)) { this.wait = this.delay; return { work: true }; }
+    const boom = sim.S.npc.find((n) => n.k === 'boom' && n.t > 0.5 && n.t < FUSE && Math.hypot(n.x - p.x, n.y - p.y) < BLAST + 0.1);
+    if (boom) return { x: p.x - boom.x || 0.1, y: p.y - boom.y };
     let out = this.plan() || {};
     if (out.grab || out.work) this.wait = this.delay * (0.7 + sim.rng() * 0.6);
     else if (out.x || out.y) { // 卡住就閃一下
@@ -87,7 +90,7 @@ export class Bot {
     } else if (h?.k === 'ext') return this.use(this.cells('stand', (c) => !c.item)[0] ?? this.freeCounter(), 'grab');
     if (!e.gas && free('gas')) { this.job = 'gas'; if (h?.k === 'gas') return this.use(this.cells('gas')[0], 'grab'); return h ? null : this.use(this.cells('gascrate')[0], 'grab'); }
     if (h?.k === 'gas') return this.use(this.cells('gascrate')[0], 'grab');
-    const burnt = this.near(['wok', 'pot', 'steam'].flatMap((k) => this.cells(k, (c) => c.burnt && !c.fire)));
+    const burnt = this.near(['wok', 'pot', 'steam', 'grill'].flatMap((k) => this.cells(k, (c) => c.burnt && !c.fire)));
     if (burnt >= 0 && !h && free('burnt')) { this.job = 'burnt'; return this.use(burnt, 'work'); }
     if (e.dark && free('dark')) { this.job = 'dark'; return h ? null : this.use(this.cells('generator')[0], 'work'); }
     if (e.flooding && free('flood')) { this.job = 'flood'; return h ? null : this.use(this.cells('drain')[0], 'work'); }
@@ -122,7 +125,7 @@ export class Bot {
       }
       const at = this.pan(j, k, part); if (at === undefined) { ready = false; continue; }
       const c = S.cells[at], left = [...part.ings]; for (const g of c.on) left.splice(left.indexOf(g), 1);
-      if (left.length) { ready = false; const a = this.fetch(j, left[0], null); if (a) return a; } else if (c.prog < 0.72) ready = false;
+      if (left.length) { ready = false; const a = this.fetch(j, left[0], null); if (a) return a; } else if (needFlip(part.cook, c)) return this.use(at, 'work'); else if (c.prog < 0.72) ready = false;
     }
     if (!ready) return null;
     const sink = this.cells('sink')[0], sc = S.cells[sink];
@@ -172,7 +175,7 @@ export class Bot {
         let ok = true, step = null;
         for (const [k, part] of parts.entries()) {
           if (h.on.includes(partKey(part))) continue;
-          if (part.cook) { const at = j.cook[k]; if (at === undefined || S.cells[at].burnt || S.cells[at].fire || S.cells[at].on.length < part.ings.length) { ok = false; break; } step ??= S.cells[at].prog >= 1 ? this.use(at, 'grab') : this.approach(at); } else { const at = j.prep[k]; if (at === undefined || S.cells[at].item?.k !== 'ing') { ok = false; break; } step ??= this.use(at, 'grab'); }
+          if (part.cook) { const at = j.cook[k]; if (at === undefined || S.cells[at].burnt || S.cells[at].fire || S.cells[at].on.length < part.ings.length || needFlip(part.cook, S.cells[at])) { ok = false; break; } step ??= S.cells[at].prog >= 1 ? this.use(at, 'grab') : this.approach(at); } else { const at = j.prep[k]; if (at === undefined || S.cells[at].item?.k !== 'ing') { ok = false; break; } step ??= this.use(at, 'grab'); }
         }
         if (ok && step) return step;
       }
